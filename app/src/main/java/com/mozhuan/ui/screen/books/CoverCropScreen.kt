@@ -5,14 +5,17 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
 import android.net.Uri
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -31,6 +34,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -74,13 +78,15 @@ fun CoverCropScreen(
     val context = LocalContext.current
     var image by remember(imageUri) { mutableStateOf<Bitmap?>(null) }
     var loadError by remember(imageUri) { mutableStateOf<String?>(null) }
-    var scale by remember(imageUri) { mutableStateOf(1f) }
-    var offset by remember(imageUri) { mutableStateOf(Offset.Zero) }
+    // 用 State 对象而不是普通变量：手势回调在 pointerInput 里只捕获一次，
+    // 必须读 State.current 才能拿到最新值，否则拖动/缩放会一直从初始值算。
+    val scaleState = remember(imageUri) { mutableStateOf(1f) }
+    val offsetState = remember(imageUri) { mutableStateOf(Offset.Zero) }
     var framePx by remember { mutableStateOf(IntSize.Zero) }
 
     LaunchedEffect(imageUri) {
-        scale = 1f
-        offset = Offset.Zero
+        scaleState.value = 1f
+        offsetState.value = Offset.Zero
         loadError = null
         val bmp = withContext(Dispatchers.IO) {
             runCatching { decodeSampled(context, imageUri, MAX_DECODE_DIM) }
@@ -104,36 +110,32 @@ fun CoverCropScreen(
             colors = TopAppBarDefaults.topAppBarColors(containerColor = surface),
         )
 
-        Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
-            // 探测裁剪框的像素尺寸（3:4，居中，占可用区域的 86%）。
-            Box(
-                modifier = Modifier
-                    .fillMaxSize(0.86f)
-                    .clip(RoundedCornerShape(2.dp))
-                    .align(Alignment.Center)
-                    .onSizeChanged { framePx = it },
-            )
+        BoxWithConstraints(
+            modifier = Modifier.fillMaxWidth().weight(1f),
+            contentAlignment = Alignment.Center,
+        ) {
+            // 真正的 3:4 裁剪框：宽度优先，屏幕不够高时按高度反推。
+            val frameWidth = minOf(maxWidth * 0.88f, maxHeight * 0.94f * 0.75f)
+            val frameHeight = frameWidth / 0.75f
 
+            val error = loadError
             when {
-                loadError != null -> Text(
-                    text = loadError ?: "无法读取所选图片",
+                error != null -> Text(
+                    text = error,
                     color = Color.White,
                     textAlign = TextAlign.Center,
-                    modifier = Modifier.align(Alignment.Center).padding(32.dp),
+                    modifier = Modifier.padding(32.dp),
                 )
-                image == null -> CircularProgressIndicator(
-                    modifier = Modifier.align(Alignment.Center),
-                    color = Color.White,
-                )
-                framePx.width > 0 -> CropCanvas(
+                image == null -> CircularProgressIndicator(color = Color.White)
+                else -> CropCanvas(
                     bitmap = image!!,
-                    framePx = framePx,
-                    scale = scale,
-                    offset = offset,
-                    onTransform = { newScale, newOffset ->
-                        scale = newScale
-                        offset = newOffset
-                    },
+                    scaleState = scaleState,
+                    offsetState = offsetState,
+                    onFrameSize = { framePx = it },
+                    modifier = Modifier
+                        .width(frameWidth)
+                        .height(frameHeight)
+                        .clip(RoundedCornerShape(2.dp)),
                 )
             }
         }
@@ -154,67 +156,88 @@ fun CoverCropScreen(
             Button(
                 onClick = {
                     val src = image ?: return@Button
-                    if (framePx.width <= 0) return@Button
-                    val cropped = runCatching { cropToCover(src, framePx, scale, offset) }
-                        .onFailure {
-                            android.widget.Toast.makeText(
-                                context, "裁剪失败：${it.message}", android.widget.Toast.LENGTH_SHORT,
-                            ).show()
-                        }.getOrNull() ?: return@Button
+                    if (framePx.width <= 0 || framePx.height <= 0) {
+                        Toast.makeText(context, "裁剪区域还没准备好，请稍后重试", Toast.LENGTH_SHORT).show()
+                        return@Button
+                    }
+                    val cropped = runCatching {
+                        cropToCover(src, framePx, scaleState.value, offsetState.value)
+                    }.onFailure {
+                        AppLog.error("裁剪封面失败：${it.javaClass.simpleName}: ${it.message}")
+                        Toast.makeText(context, "裁剪失败：${it.message}", Toast.LENGTH_LONG).show()
+                    }.getOrNull() ?: return@Button
+                    AppLog.info("裁剪封面：输出 ${cropped.width}x${cropped.height}，提交保存")
                     onConfirm(cropped)
                 },
-                enabled = image != null && framePx.width > 0,
+                enabled = image != null,
             ) { Text("确认使用") }
         }
     }
 }
 
+/**
+ * 裁剪画布：尺寸即裁剪框尺寸，内部按「铺满裁剪框」的基准缩放绘制，
+ * 手指拖动改变偏移、双指捏合改变 [scaleState]，两者都会被限制在有效范围内。
+ */
 @Composable
 private fun CropCanvas(
     bitmap: Bitmap,
-    framePx: IntSize,
-    scale: Float,
-    offset: Offset,
-    onTransform: (Float, Offset) -> Unit,
+    scaleState: MutableState<Float>,
+    offsetState: MutableState<Offset>,
+    onFrameSize: (IntSize) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val image = remember(bitmap) { bitmap.asImageBitmap() }
-    val baseScale = remember(bitmap, framePx) {
-        if (framePx.width <= 0 || bitmap.width <= 0) 1f
-        else maxOf(framePx.width.toFloat() / bitmap.width, framePx.height.toFloat() / bitmap.height)
-    }
+    val frameState = remember { mutableStateOf(IntSize.Zero) }
 
-    fun clampOffset(o: Offset, s: Float): Offset {
-        if (framePx.width <= 0 || bitmap.width <= 0) return Offset.Zero
-        val total = baseScale * s
-        val maxOX = maxOf(0f, (bitmap.width * total - framePx.width) / 2f)
-        val maxOY = maxOf(0f, (bitmap.height * total - framePx.height) / 2f)
-        return Offset(o.x.coerceIn(-maxOX, maxOX), o.y.coerceIn(-maxOY, maxOY))
+    /** 把偏移限制在「图片始终盖满裁剪框」的范围内。 */
+    fun clampOffset(o: Offset, s: Float, frame: IntSize): Offset {
+        if (frame.width <= 0 || frame.height <= 0 || bitmap.width <= 0 || bitmap.height <= 0) {
+            return Offset.Zero
+        }
+        val base = maxOf(
+            frame.width.toFloat() / bitmap.width,
+            frame.height.toFloat() / bitmap.height,
+        )
+        val total = base * s
+        val maxX = maxOf(0f, (bitmap.width * total - frame.width) / 2f)
+        val maxY = maxOf(0f, (bitmap.height * total - frame.height) / 2f)
+        return Offset(o.x.coerceIn(-maxX, maxX), o.y.coerceIn(-maxY, maxY))
     }
 
     Canvas(
-        modifier = Modifier
-            .fillMaxSize()
-            .pointerInput(bitmap, framePx) {
+        modifier = modifier
+            .onSizeChanged {
+                frameState.value = it
+                onFrameSize(it)
+            }
+            .pointerInput(bitmap) {
                 detectTransformGestures { _, pan, zoom, _ ->
-                    val newScale = (scale * zoom).coerceIn(MIN_SCALE, MAX_SCALE)
-                    val newOffset = clampOffset(offset + pan, newScale)
-                    onTransform(newScale, newOffset)
+                    // 关键：在事件发生时从 State 读取最新值，才能正确累积。
+                    val newScale = (scaleState.value * zoom).coerceIn(MIN_SCALE, MAX_SCALE)
+                    scaleState.value = newScale
+                    offsetState.value = clampOffset(
+                        offsetState.value + pan,
+                        newScale,
+                        frameState.value,
+                    )
                 }
             },
     ) {
-        val frameW = framePx.width.toFloat()
-        val frameH = framePx.height.toFloat()
-        val left = (size.width - frameW) / 2f
-        val top = (size.height - frameH) / 2f
+        val frame = frameState.value
+        val frameW = frame.width.toFloat()
+        val frameH = frame.height.toFloat()
+        val s = scaleState.value
+        val o = offsetState.value
 
-        // 背景已由外层铺深色，这里再铺一次保证 Canvas 区域不透明。
         drawRect(Color(0xFF101010))
 
-        val totalScale = baseScale * scale
-        clipRect(left, top, left + frameW, top + frameH) {
+        val base = maxOf(frameW / image.width, frameH / image.height)
+        val total = base * s
+        clipRect(0f, 0f, frameW, frameH) {
             withTransform({
-                translate(left + frameW / 2f + offset.x, top + frameH / 2f + offset.y)
-                scale(totalScale, totalScale)
+                translate(frameW / 2f + o.x, frameH / 2f + o.y)
+                scale(total, total)
                 translate(-image.width / 2f, -image.height / 2f)
             }) {
                 drawImage(image)
@@ -224,21 +247,21 @@ private fun CropCanvas(
         // 裁剪框边框 + 三分线辅助构图。
         drawRect(
             color = Color.White.copy(alpha = 0.9f),
-            topLeft = Offset(left, top),
+            topLeft = Offset.Zero,
             size = Size(frameW, frameH),
             style = Stroke(width = 2f),
         )
         listOf(1f / 3f, 2f / 3f).forEach { f ->
             drawLine(
                 color = Color.White.copy(alpha = 0.3f),
-                start = Offset(left + frameW * f, top),
-                end = Offset(left + frameW * f, top + frameH),
+                start = Offset(frameW * f, 0f),
+                end = Offset(frameW * f, frameH),
                 strokeWidth = 1f,
             )
             drawLine(
                 color = Color.White.copy(alpha = 0.3f),
-                start = Offset(left, top + frameH * f),
-                end = Offset(left + frameW, top + frameH * f),
+                start = Offset(0f, frameH * f),
+                end = Offset(frameW, frameH * f),
                 strokeWidth = 1f,
             )
         }

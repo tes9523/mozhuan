@@ -9,9 +9,9 @@
 
 | 版本 | 更新内容 | 下载 |
 |------|----------|------|
+| v0.10.8 | 修复裁剪封面无法拖动/缩放：手势回调改为实时读取最新缩放与偏移，拖动、双指捏合都能正常累积｜裁剪框改为真正的 3:4，所见即所得｜「确认使用」不再静默无响应：未就绪给出提示，保存失败显示具体原因，成功后立即刷新列表与详情 | [mozhuan-v0.10.8.apk](https://github.com/tes9523/mozhuan/releases/download/v0.10.8/mozhuan-v0.10.8.apk) |
 | v0.10.7 | 修复挂载书更换封面失败：挂载目录不可写时，封面改存到 App 私有覆盖区，内置封面与自定义封面都能生效，失败时显示具体原因｜修复选图后提示「无法读取所选图片」：改用系统照片选择器并在解码前把图片复制到缓存，优先用 ImageDecoder 解码，支持 HEIC 等格式 | [mozhuan-v0.10.7.apk](https://github.com/tes9523/mozhuan/releases/download/v0.10.7/mozhuan-v0.10.7.apk) |
 | v0.10.6 | AI 对话各会话内容独立：记忆不再自动注入新会话，旧会话内容不会泄漏到新会话，需要时告诉 AI 参考记忆即可｜修复内置封面更换不生效：更换后立即刷新作品列表，并给出成功/失败提示｜外部封面改为选图后自行裁剪：全屏 3:4 裁剪框，支持拖动平移与双指缩放，任意尺寸图片都能裁剪成 600×800 封面，不再要求原图必须是 600×800 | [mozhuan-v0.10.6.apk](https://github.com/tes9523/mozhuan/releases/download/v0.10.6/mozhuan-v0.10.6.apk) |
-| v0.10.5 | 修复更换封面（含内置封面）闪退：刷新作品列表时对外部挂载目录逐项容错，挂载权限失效不再拖垮整页｜新增内置小说写作技能「axu-novel」：灵感体检、世界观、人物、分卷分章大纲、逐章写作、去AI味、长篇一致性、拆书分析，全部适配 book/<书名>/ 与 mounts/ 路径 | [mozhuan-v0.10.5.apk](https://github.com/tes9523/mozhuan/releases/download/v0.10.5/mozhuan-v0.10.5.apk) |
 
 > 仅保留最新 3 个版本下载链接，历史版本请前往 [Releases](https://github.com/tes9523/mozhuan/releases) 页面。
 

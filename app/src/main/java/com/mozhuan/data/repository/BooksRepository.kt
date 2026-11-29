@@ -216,7 +216,10 @@ class BooksRepository(
     fun setBuiltInCover(bookId: String, coverIndex: Int): Result<Unit> = runCatching {
         if (isMountedBook(bookId)) {
             val key = overlayKey(bookId)
-            File(coverOverlayDir, "$key.jpg").delete()
+            // 换回内置封面时清掉该书的自定义封面图。
+            coverOverlayDir.listFiles()
+                ?.filter { it.name.startsWith("$key") }
+                ?.forEach { it.delete() }
             val index = readOverlayIndex()
             index.put(bookId, JSONObject().put("cover", coverIndex).put("coverPath", ""))
             writeOverlayIndex(index)
@@ -242,12 +245,16 @@ class BooksRepository(
             // 挂载书：封面存到 App 私有覆盖区，不写入用户目录。
             coverOverlayDir.mkdirs()
             val key = overlayKey(bookId)
-            val target = File(coverOverlayDir, "$key.jpg")
+            // 文件名带时间戳：路径变化才能让界面上的 remember(封面路径) 重新解码。
+            val target = File(coverOverlayDir, "${key}_${System.currentTimeMillis()}.jpg")
             val saved = runCatching {
                 target.outputStream().use { bitmap.compress(Bitmap.CompressFormat.JPEG, 92, it) }
             }.getOrDefault(false)
             runCatching { bitmap.recycle() }
             if (!saved || !target.isFile || target.length() == 0L) error("封面保存失败")
+            coverOverlayDir.listFiles()
+                ?.filter { it.name != target.name && it.name.startsWith("${key}_") }
+                ?.forEach { it.delete() }
             val rel = ".covers/${target.name}"
             val index = readOverlayIndex()
             index.put(bookId, JSONObject().put("cover", 0).put("coverPath", rel))

@@ -178,16 +178,24 @@ fun BooksScreen(
         cropTarget != null -> CoverCropScreen(
             imageUri = cropTarget!!.second,
             onConfirm = { bitmap ->
-                val bookId = cropTarget!!.first
-                cropTarget = null
-                scope.launch {
-                    // 落盘放到 IO 线程，避免在主线程压缩大图卡住。
-                    val result = withContext(Dispatchers.IO) { viewModel.setCustomCover(bookId, bitmap) }
-                    result
-                        .onSuccess { Toast.makeText(context, "封面已更新", Toast.LENGTH_SHORT).show() }
-                        .onFailure {
-                            Toast.makeText(context, "封面更新失败：${it.message}", Toast.LENGTH_LONG).show()
+                val target = cropTarget
+                if (target == null) {
+                    Toast.makeText(context, "封面保存失败：目标作品已关闭", Toast.LENGTH_LONG).show()
+                } else {
+                    cropTarget = null
+                    val bookId = target.first
+                    scope.launch {
+                        // 落盘放到 IO 线程，避免在主线程压缩大图卡住。
+                        val result = withContext(Dispatchers.IO) { viewModel.setCustomCover(bookId, bitmap) }
+                        if (result.isSuccess) {
+                            // 兜底再刷新一次，确保列表 / 详情立刻显示新封面。
+                            viewModel.refresh()
+                            Toast.makeText(context, "封面已更新", Toast.LENGTH_SHORT).show()
+                        } else {
+                            val reason = result.exceptionOrNull()?.message ?: "未知错误"
+                            Toast.makeText(context, "封面更新失败：$reason", Toast.LENGTH_LONG).show()
                         }
+                    }
                 }
             },
             onCancel = { cropTarget = null },
