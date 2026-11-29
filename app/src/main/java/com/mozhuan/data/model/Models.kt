@@ -273,10 +273,12 @@ data class Skill(
         get() = description.trim().ifBlank { body.lineSequence().firstOrNull { it.isNotBlank() }.orEmpty() }
 
     val isBuiltIn: Boolean
-        get() = id == BUILT_IN_SKILL_CREATOR_ID
+        get() = id in BUILT_IN_SKILL_IDS
 
     companion object {
         const val BUILT_IN_SKILL_CREATOR_ID = "skill-creator"
+        const val BUILT_IN_NOVEL_ID = "axu-novel"
+        val BUILT_IN_SKILL_IDS = setOf(BUILT_IN_SKILL_CREATOR_ID, BUILT_IN_NOVEL_ID)
     }
 }
 

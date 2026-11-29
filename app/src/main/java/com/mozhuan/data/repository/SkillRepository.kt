@@ -27,6 +27,7 @@ class SkillRepository(
 ) {
 
     private val skillsDir = File(context.applicationContext.filesDir, "skills")
+    private val assets = context.applicationContext.assets
     private val _skills = MutableStateFlow<List<Skill>>(emptyList())
     val skills: StateFlow<List<Skill>> = _skills.asStateFlow()
 
@@ -63,7 +64,7 @@ class SkillRepository(
         enabled: Boolean,
     ): Skill {
         val skillId = id ?: UUID.randomUUID().toString()
-        require(skillId != Skill.BUILT_IN_SKILL_CREATOR_ID) { "内置 skill-creator 不可修改" }
+        require(skillId !in Skill.BUILT_IN_SKILL_IDS) { "内置技能不可修改" }
         val dir = File(skillsDir, skillId)
         dir.mkdirs()
         val now = System.currentTimeMillis()
@@ -83,7 +84,7 @@ class SkillRepository(
     }
 
     fun deleteSkill(skillId: String) {
-        require(skillId != Skill.BUILT_IN_SKILL_CREATOR_ID) { "内置 skill-creator 不可删除" }
+        require(skillId !in Skill.BUILT_IN_SKILL_IDS) { "内置技能不可删除" }
         File(skillsDir, skillId).deleteRecursively()
         preferences.setSkillEnabled(skillId, true)
         reload()
@@ -142,7 +143,7 @@ class SkillRepository(
      */
     fun saveDocument(id: String?, rawContent: String, enabled: Boolean = true): Skill {
         val skillId = id ?: UUID.randomUUID().toString()
-        require(skillId != Skill.BUILT_IN_SKILL_CREATOR_ID) { "内置 skill-creator 不可修改" }
+        require(skillId !in Skill.BUILT_IN_SKILL_IDS) { "内置技能不可修改" }
         val parsed = parseSkillMd(rawContent)
         val name = parsed?.name?.trim().orEmpty().ifBlank { "未命名技能" }
         val body = parsed?.body?.takeIf { it.isNotBlank() } ?: rawContent.trim()
@@ -167,7 +168,7 @@ class SkillRepository(
 
     /** 保存引用文件（references / scripts 等文本附件）。 */
     fun saveAttachment(skillId: String, relativePath: String, content: String): Boolean {
-        require(skillId != Skill.BUILT_IN_SKILL_CREATOR_ID) { "内置 skill-creator 不可修改" }
+        require(skillId !in Skill.BUILT_IN_SKILL_IDS) { "内置技能不可修改" }
         if (relativePath == "SKILL.md" || relativePath.startsWith("assets/")) return false
         if (!isSafePath(relativePath)) return false
         val file = File(File(skillsDir, skillId), relativePath)
@@ -266,6 +267,41 @@ class SkillRepository(
         File(dir, "SKILL.md").writeText(serialize(skill))
         val references = File(dir, "references").apply { mkdirs() }
         File(references, "templates.md").writeText(BundledSkills.SKILL_CREATOR_TEMPLATES_MD)
+        installAssetSkills()
+    }
+
+    /**
+     * 复制 assets/skills/<id>/ 下的内置技能到可读目录。
+     * 每次扫描都覆盖，保证内置技能正文与配套文件始终是应用自带的版本。
+     */
+    private fun installAssetSkills() {
+        val ids = runCatching { assets.list("skills") }.getOrNull().orEmpty()
+        for (id in ids) {
+            val assetPath = "skills/$id"
+            val entries = runCatching { assets.list(assetPath) }.getOrNull().orEmpty()
+            if (entries.isEmpty()) continue
+            val dir = File(skillsDir, id)
+            dir.listFiles()?.forEach { it.deleteRecursively() }
+            dir.mkdirs()
+            copyAssetDir(assetPath, dir)
+        }
+    }
+
+    private fun copyAssetDir(assetPath: String, target: File) {
+        val children = runCatching { assets.list(assetPath) }.getOrNull().orEmpty()
+        if (children.isEmpty()) {
+            runCatching {
+                target.parentFile?.mkdirs()
+                assets.open(assetPath).use { input ->
+                    target.outputStream().use { output -> input.copyTo(output) }
+                }
+            }
+            return
+        }
+        target.mkdirs()
+        for (child in children) {
+            copyAssetDir("$assetPath/$child", File(target, child))
+        }
     }
 
     // ── zip 解压 ─────────────────────────────────────────────────

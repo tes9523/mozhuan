@@ -9,9 +9,9 @@
 
 | 版本 | 更新内容 | 下载 |
 |------|----------|------|
+| v0.10.5 | 修复更换封面（含内置封面）闪退：刷新作品列表时对外部挂载目录逐项容错，挂载权限失效不再拖垮整页｜新增内置小说写作技能「axu-novel」：灵感体检、世界观、人物、分卷分章大纲、逐章写作、去AI味、长篇一致性、拆书分析，全部适配 book/<书名>/ 与 mounts/ 路径 | [mozhuan-v0.10.5.apk](https://github.com/tes9523/mozhuan/releases/download/v0.10.5/mozhuan-v0.10.5.apk) |
 | v0.10.4 | 修复更换封面闪退：改为流式读取尺寸与解码，不再把大图整体读入内存导致 OOM；同时拦截无系统图库选择器的机型｜「共享文件夹 → 书稿」真正可用：可浏览 book 目录、进入子文件夹、预览/编辑并保存文本、从手机导入 TXT/MD | [mozhuan-v0.10.4.apk](https://github.com/tes9523/mozhuan/releases/download/v0.10.4/mozhuan-v0.10.4.apk) |
 | v0.10.3 | AI 对话支持 Markdown 表格完整渲染（不再折叠成一串竖线）｜修复小说页更换封面闪退（封面解码采样防 OOM、图片处理移出主线程、封面选择改为横向滚动而非嵌套懒加载）｜系统提示词始终注入已挂载的外部文件夹，AI 不再误判「没有挂载文件夹」｜明确区分「内置书稿文件夹 book/」与「记忆 memory/」：小说设定写入 book/<书名>/小说资料/，记忆只存偏好；写入书稿工具默认开启 | [mozhuan-v0.10.3.apk](https://github.com/tes9523/mozhuan/releases/download/v0.10.3/mozhuan-v0.10.3.apk) |
-| v0.10.2 | 修复 AI 创建的小说删除失败（挂载目录作品递归删除、本地作品移入回收站失败时兜底清除）｜导入小说书名改为优先使用文件名，不再被正文里的其它书名覆盖｜离开再回到 AI 对话页时恢复原来的滚动位置，不再每次都跳到同一处 | [mozhuan-v0.10.2.apk](https://github.com/tes9523/mozhuan/releases/download/v0.10.2/mozhuan-v0.10.2.apk) |
 
 > 仅保留最新 3 个版本下载链接，历史版本请前往 [Releases](https://github.com/tes9523/mozhuan/releases) 页面。
 

@@ -164,7 +164,7 @@ class ToolRegistry(
             else -> return "只能写入 book/、skills/ 或 mounts/ 目录：$path"
         }
         if (target.startsWith("skills/") &&
-            target.removePrefix("skills/").substringBefore('/') == Skill.BUILT_IN_SKILL_CREATOR_ID
+            target.removePrefix("skills/").substringBefore('/') in Skill.BUILT_IN_SKILL_IDS
         ) {
             return "内置技能 skill-creator 只读，不能修改"
         }

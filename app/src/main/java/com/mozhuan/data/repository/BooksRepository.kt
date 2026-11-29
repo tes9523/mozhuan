@@ -255,7 +255,7 @@ class BooksRepository(
         val meta = readMeta(bookDir)
             .put("cover", coverIndex)
             .remove("coverPath")
-        File(bookDir, META_FILE).writeText(meta.toString())
+        runCatching { File(bookDir, META_FILE).writeText(meta.toString()) }
         bookDir.setLastModified(System.currentTimeMillis())
         reload()
     }
@@ -405,7 +405,8 @@ class BooksRepository(
     }
 
     private fun countMountedChapters(dir: DocumentFile): Int {
-        val chapterDir = dir.findFile("章节内容")?.takeIf { it.isDirectory } ?: return 0
+        val chapterDir = runCatching { dir.findFile("章节内容") }.getOrNull()
+            ?.takeIf { runCatching { it.isDirectory }.getOrDefault(false) } ?: return 0
         return runCatching { chapterDir.listFiles() }.getOrNull().orEmpty()
             .count { it.isFile && it.name?.substringAfterLast('.', "")?.lowercase() in TEXT_EXTENSIONS }
     }
@@ -509,15 +510,19 @@ class BooksRepository(
             val tree = runCatching { DocumentFile.fromTreeUri(context, Uri.parse(mount.uri)) }.getOrNull() ?: continue
             val children = runCatching { tree.listFiles() }.getOrNull().orEmpty()
             for (child in children) {
-                if (!child.isDirectory || !looksLikeMountedNovel(child)) continue
-                val name = child.name ?: continue
+                // 挂载权限失效或提供方异常时，单个目录出错不能拖垮整个刷新（否则改封面等操作会闪退）。
+                val isDir = runCatching { child.isDirectory }.getOrDefault(false)
+                if (!isDir) continue
+                val looksLike = runCatching { looksLikeMountedNovel(child) }.getOrDefault(false)
+                if (!looksLike) continue
+                val name = runCatching { child.name }.getOrNull() ?: continue
                 result += Novel(
                     id = mountBookId(mount.id, name),
                     title = name,
                     coverIndex = 0,
                     customCover = null,
                     chapterCount = countMountedChapters(child),
-                    updatedAt = child.lastModified(),
+                    updatedAt = runCatching { child.lastModified() }.getOrDefault(0L),
                 )
             }
         }
