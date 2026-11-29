@@ -154,7 +154,7 @@ fun BooksScreen(
     }
 
     val coverLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.GetContent(),
+        ActivityResultContracts.PickVisualMedia(),
     ) { uri ->
         val bookId = coverDialogForBook
         coverDialogForBook = null
@@ -252,19 +252,23 @@ fun BooksScreen(
             book = book,
             viewModel = viewModel,
             onPickFromGallery = {
-                // 个别机型没有系统图库选择器，避免 ActivityNotFoundException 直接闪退。
-                runCatching { coverLauncher.launch("image/*") }
-                    .onFailure {
-                        Toast.makeText(context, "无法打开相册：${it.message}", Toast.LENGTH_SHORT).show()
-                    }
+                // 系统照片选择器（minSdk 33 原生支持），返回的 URI 权限可靠。
+                runCatching {
+                    coverLauncher.launch(
+                        androidx.activity.result.PickVisualMediaRequest(
+                            ActivityResultContracts.PickVisualMedia.ImageOnly,
+                        ),
+                    )
+                }.onFailure {
+                    Toast.makeText(context, "无法打开相册：${it.message}", Toast.LENGTH_SHORT).show()
+                }
             },
             onPickBuiltIn = { index ->
-                val ok = viewModel.setBuiltInCover(bookId, index)
-                Toast.makeText(
-                    context,
-                    if (ok) "已更换封面" else "更换失败，请重试",
-                    Toast.LENGTH_SHORT,
-                ).show()
+                viewModel.setBuiltInCover(bookId, index)
+                    .onSuccess { Toast.makeText(context, "已更换封面", Toast.LENGTH_SHORT).show() }
+                    .onFailure {
+                        Toast.makeText(context, "更换失败：${it.message}", Toast.LENGTH_LONG).show()
+                    }
                 coverDialogForBook = null
             },
             onDismiss = { coverDialogForBook = null },

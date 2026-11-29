@@ -1,6 +1,5 @@
 package com.mozhuan.ui.screen.books
 
-import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.mozhuan.data.model.Novel
@@ -64,13 +63,10 @@ class BooksViewModel(
         repository.purgeAllTrash()
     }
 
-    fun setCoverFromGallery(bookId: String, uri: Uri): Result<String> =
-        repository.setCoverFromGallery(bookId, uri)
-
     fun setCustomCover(bookId: String, bitmap: android.graphics.Bitmap): Result<String> =
         repository.setCustomCover(bookId, bitmap)
 
-    fun setBuiltInCover(bookId: String, coverIndex: Int): Boolean =
+    fun setBuiltInCover(bookId: String, coverIndex: Int): Result<Unit> =
         repository.setBuiltInCover(bookId, coverIndex)
 
     fun coverFile(bookId: String) = repository.coverFile(bookId)

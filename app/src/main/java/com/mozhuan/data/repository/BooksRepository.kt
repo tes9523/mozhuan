@@ -2,18 +2,19 @@ package com.mozhuan.data.repository
 
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.documentfile.provider.DocumentFile
 import com.mozhuan.data.model.Novel
 import com.mozhuan.data.model.NovelEntry
 import com.mozhuan.data.model.TrashedNovel
+import com.mozhuan.system.log.AppLog
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.io.File
+import java.security.MessageDigest
 import java.util.zip.ZipInputStream
 
 /**
@@ -37,6 +38,9 @@ class BooksRepository(
     private val context = context.applicationContext
     private val root = File(context.filesDir, "book").apply { mkdirs() }
     private val trashRoot = File(root, ".trash").apply { mkdirs() }
+
+    /** 挂载书的封面覆盖区（App 私有，可写），索引见 [readOverlayIndex]。 */
+    private val coverOverlayDir = File(root, ".covers").apply { mkdirs() }
 
     private val _books = MutableStateFlow<List<Novel>>(emptyList())
     val books: StateFlow<List<Novel>> = _books.asStateFlow()
@@ -203,73 +207,57 @@ class BooksRepository(
      * 上传封面：要求 600 × 800 像素、不超过 5MB，统一转存为 JPEG。
      * 返回成功路径或具体的失败原因。
      */
-    fun setCoverFromGallery(bookId: String, uri: Uri): Result<String> = runCatching {
-        if (isMountedBook(bookId)) error("挂载目录中的小说不支持更换封面")
-        val bookDir = File(root, bookId)
-        if (!bookDir.isDirectory) error("作品目录不存在")
-
-        val resolver = context.contentResolver
-        // 1) 先只读尺寸，避免把大图整体读进内存导致 OOM 闪退。
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
-            ?: error("无法读取所选图片")
-        val width = bounds.outWidth
-        val height = bounds.outHeight
-        if (width <= 0 || height <= 0) error("无法识别的图片格式")
-        if (width != COVER_WIDTH || height != COVER_HEIGHT) {
-            error("封面尺寸需为 ${COVER_WIDTH} × ${COVER_HEIGHT} 像素（当前 ${width} × ${height}）")
+    /**
+     * 更换内置封面。
+     *
+     * 本地书把 cover 写入 `.mozhuan.json`；挂载书（外部文件夹）可能只读，
+     * 改为把封面信息存到 App 私有的 `.covers/index.json` 覆盖区。
+     */
+    fun setBuiltInCover(bookId: String, coverIndex: Int): Result<Unit> = runCatching {
+        if (isMountedBook(bookId)) {
+            val key = overlayKey(bookId)
+            File(coverOverlayDir, "$key.jpg").delete()
+            val index = readOverlayIndex()
+            index.put(bookId, JSONObject().put("cover", coverIndex).put("coverPath", ""))
+            writeOverlayIndex(index)
+            AppLog.info("挂载书内置封面已更新：$bookId → cover=$coverIndex")
+            reload()
+            return@runCatching
         }
-
-        // 2) 校验文件大小（部分提供方拿不到长度时跳过，尺寸已限制内存）。
-        val size = runCatching {
-            resolver.openAssetFileDescriptor(uri, "r")?.use { it.length }
-        }.getOrNull()?.takeIf { it > 0 }
-        if (size != null && size > MAX_COVER_BYTES) {
-            error("图片不能超过 5MB（当前 ${String.format(java.util.Locale.US, "%.1f", size / 1024f / 1024f)}MB）")
-        }
-
-        // 3) 尺寸已确认，此时解码内存可控。
-        val bitmap = resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
-            ?: error("图片解码失败")
-        val coverDir = File(bookDir, ".cover").apply { mkdirs() }
-        val target = File(coverDir, "cover_${System.currentTimeMillis()}.jpg")
-        val saved = runCatching {
-            target.outputStream().use { bitmap.compress(Bitmap.CompressFormat.JPEG, 92, it) }
-        }.getOrDefault(false)
-        bitmap.recycle()
-        if (!saved || !target.isFile || target.length() == 0L) error("封面保存失败")
-
-        coverDir.listFiles()?.filter { it.name != target.name }?.forEach { it.delete() }
-        val meta = readMeta(bookDir).put("coverPath", ".cover/${target.name}")
-        File(bookDir, META_FILE).writeText(meta.toString())
-        bookDir.setLastModified(System.currentTimeMillis())
-        reload()
-        ".cover/${target.name}"
-    }
-
-    fun setBuiltInCover(bookId: String, coverIndex: Int): Boolean {
-        if (isMountedBook(bookId)) return false
         val bookDir = File(root, bookId)
-        if (!bookDir.isDirectory) return false
+        if (!bookDir.isDirectory) error("作品目录不存在：$bookId")
         runCatching { File(bookDir, ".cover").deleteRecursively() }
         val meta = readMeta(bookDir)
-            .put("cover", coverIndex)
-            .remove("coverPath")
-        val written = runCatching {
-            File(bookDir, META_FILE).writeText(meta.toString())
-            true
-        }.getOrDefault(false)
-        if (!written) return false
+        runCatching { meta.remove("coverPath") }
+        meta.put("cover", coverIndex)
+        File(bookDir, META_FILE).writeText(meta.toString())
         bookDir.setLastModified(System.currentTimeMillis())
+        AppLog.info("内置封面已更新：$bookId → cover=$coverIndex")
         reload()
-        return true
-    }
+    }.onFailure { AppLog.error("更换内置封面失败：$bookId，${it.message}") }
 
     /** 应用用户裁剪好的封面位图（已是 600×800），保存为 JPEG 并更新元数据。 */
     fun setCustomCover(bookId: String, bitmap: Bitmap): Result<String> = runCatching {
-        if (isMountedBook(bookId)) error("挂载目录中的小说不支持更换封面")
+        if (isMountedBook(bookId)) {
+            // 挂载书：封面存到 App 私有覆盖区，不写入用户目录。
+            coverOverlayDir.mkdirs()
+            val key = overlayKey(bookId)
+            val target = File(coverOverlayDir, "$key.jpg")
+            val saved = runCatching {
+                target.outputStream().use { bitmap.compress(Bitmap.CompressFormat.JPEG, 92, it) }
+            }.getOrDefault(false)
+            runCatching { bitmap.recycle() }
+            if (!saved || !target.isFile || target.length() == 0L) error("封面保存失败")
+            val rel = ".covers/${target.name}"
+            val index = readOverlayIndex()
+            index.put(bookId, JSONObject().put("cover", 0).put("coverPath", rel))
+            writeOverlayIndex(index)
+            AppLog.info("挂载书自定义封面已保存：$bookId → $rel")
+            reload()
+            return@runCatching rel
+        }
         val bookDir = File(root, bookId)
-        if (!bookDir.isDirectory) error("作品目录不存在")
+        if (!bookDir.isDirectory) error("作品目录不存在：$bookId")
 
         val coverDir = File(bookDir, ".cover").apply { mkdirs() }
         val target = File(coverDir, "cover_${System.currentTimeMillis()}.jpg")
@@ -285,7 +273,7 @@ class BooksRepository(
         runCatching { bitmap.recycle() }
         reload()
         ".cover/${target.name}"
-    }
+    }.onFailure { AppLog.error("保存自定义封面失败：$bookId，${it.message}") }
 
     fun coverFile(bookId: String): File? {
         if (isMountedBook(bookId)) return null
@@ -532,6 +520,7 @@ class BooksRepository(
     private fun mountedNovels(): List<Novel> {
         val mounts = settingsRepository.mountedFolders.value
         if (mounts.isEmpty()) return emptyList()
+        val overlay = readOverlayIndex()
         val result = mutableListOf<Novel>()
         for (mount in mounts) {
             val tree = runCatching { DocumentFile.fromTreeUri(context, Uri.parse(mount.uri)) }.getOrNull() ?: continue
@@ -543,11 +532,13 @@ class BooksRepository(
                 val looksLike = runCatching { looksLikeMountedNovel(child) }.getOrDefault(false)
                 if (!looksLike) continue
                 val name = runCatching { child.name }.getOrNull() ?: continue
+                val id = mountBookId(mount.id, name)
+                val (coverIndex, coverPath) = overlayCover(id, overlay)
                 result += Novel(
-                    id = mountBookId(mount.id, name),
+                    id = id,
                     title = name,
-                    coverIndex = 0,
-                    customCover = null,
+                    coverIndex = coverIndex,
+                    customCover = coverPath,
                     chapterCount = countMountedChapters(child),
                     updatedAt = runCatching { child.lastModified() }.getOrDefault(0L),
                 )
@@ -557,6 +548,31 @@ class BooksRepository(
     }
 
     private fun isMountedBook(bookId: String): Boolean = bookId.startsWith(MOUNT_PREFIX)
+
+    // ---- 挂载书封面覆盖区：{ "<bookId>": { "cover": Int, "coverPath": String } } ----
+    private fun overlayIndexFile() = File(coverOverlayDir, "index.json")
+
+    private fun readOverlayIndex(): JSONObject = runCatching {
+        val f = overlayIndexFile()
+        if (f.isFile) JSONObject(f.readText()) else JSONObject()
+    }.getOrDefault(JSONObject())
+
+    private fun writeOverlayIndex(index: JSONObject) {
+        coverOverlayDir.mkdirs()
+        overlayIndexFile().writeText(index.toString())
+    }
+
+    private fun overlayKey(bookId: String): String =
+        MessageDigest.getInstance("MD5").digest(bookId.toByteArray())
+            .joinToString("") { "%02x".format(it) }
+
+    /** 读取挂载书的封面设置，返回 coverIndex 与相对 book 根的封面路径。 */
+    private fun overlayCover(bookId: String, index: JSONObject): Pair<Int, String?> {
+        val entry = index.optJSONObject(bookId) ?: return 0 to null
+        val path = entry.optString("coverPath").ifBlank { null }
+            ?.takeIf { File(root, it).isFile }
+        return entry.optInt("cover", 0) to path
+    }
 
     /** 递归删除 SAF 目录：部分提供方不支持直接删除非空目录。 */
     private fun deleteDocumentTree(dir: DocumentFile): Boolean {

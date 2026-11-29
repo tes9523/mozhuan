@@ -3,6 +3,7 @@ package com.mozhuan.ui.screen.books
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.ImageDecoder
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
@@ -52,8 +53,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import com.mozhuan.system.log.AppLog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.File
 
 /**
  * 封面裁剪屏：用户从相册选图后进入此屏，在固定 3:4（600:800）的裁剪框内
@@ -245,16 +248,68 @@ private fun CropCanvas(
 /** 按最长边 ~[maxDim] 采样解码，避免大图 OOM；输出供裁剪的 Bitmap。 */
 private fun decodeSampled(context: Context, uri: Uri, maxDim: Int): Bitmap {
     val resolver = context.contentResolver
+    AppLog.info("裁剪封面：开始读取 uri=$uri, type=${resolver.getType(uri)}")
+
+    // 1) 先把图片复制到私有缓存：部分相册/云盘提供的 URI 流不可重复读取，
+    //    直接解码容易得到空结果，复制后再按文件解码最稳妥。
+    val cache = File(context.cacheDir, "cover_pick_${System.currentTimeMillis()}")
+    try {
+        val copied = runCatching {
+            resolver.openInputStream(uri)?.use { input ->
+                cache.outputStream().use { output -> input.copyTo(output) }
+            }
+        }.getOrElse {
+            AppLog.error("裁剪封面：读取图片流失败 uri=$uri, ${it.javaClass.simpleName}: ${it.message}")
+            throw IllegalStateException("无法读取所选图片（${it.message}）")
+        }
+        if (copied == null || !cache.isFile || cache.length() == 0L) {
+            AppLog.error("裁剪封面：图片流为空 uri=$uri")
+            throw IllegalStateException("无法读取所选图片（图片流为空）")
+        }
+        AppLog.info("裁剪封面：已复制到缓存 ${cache.length()} 字节")
+
+        // 2) 优先用 ImageDecoder（支持 HEIC/动画等更多格式），按最长边采样。
+        val decoded = runCatching { decodeWithImageDecoder(cache, maxDim) }
+            .onFailure { AppLog.error("裁剪封面：ImageDecoder 失败，回退 BitmapFactory，${it.message}") }
+            .getOrNull()
+            ?: runCatching { decodeWithBitmapFactory(cache, maxDim) }
+                .onFailure {
+                    AppLog.error("裁剪封面：BitmapFactory 解码失败 uri=$uri, ${it.message}")
+                    throw IllegalStateException("图片解码失败（${it.message}）")
+                }
+                .getOrThrow()
+
+        AppLog.info("裁剪封面：解码成功 ${decoded.width}x${decoded.height}")
+        return decoded
+    } finally {
+        runCatching { cache.delete() }
+    }
+}
+
+private fun decodeWithImageDecoder(file: File, maxDim: Int): Bitmap {
+    val source = ImageDecoder.createSource(file)
+    return ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+        val longest = maxOf(info.size.width, info.size.height)
+        var sample = 1
+        while (longest / (sample * 2) >= maxDim) sample *= 2
+        decoder.setTargetSampleSize(sample)
+        decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+    }
+}
+
+private fun decodeWithBitmapFactory(file: File, maxDim: Int): Bitmap {
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-    resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
-        ?: throw IllegalStateException("无法读取所选图片")
-    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) throw IllegalStateException("无法识别的图片格式")
+    BitmapFactory.decodeFile(file.absolutePath, bounds)
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+        throw IllegalStateException("无法识别的图片格式")
+    }
     var sample = 1
     val longest = maxOf(bounds.outWidth, bounds.outHeight)
     while (longest / (sample * 2) >= maxDim) sample *= 2
-    return resolver.openInputStream(uri)?.use {
-        BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample })
-    } ?: throw IllegalStateException("图片解码失败")
+    return BitmapFactory.decodeFile(
+        file.absolutePath,
+        BitmapFactory.Options().apply { inSampleSize = sample },
+    ) ?: throw IllegalStateException("图片解码失败")
 }
 
 /** 把当前裁剪框映射回源位图坐标，裁出区域并缩放到 600×800。 */
