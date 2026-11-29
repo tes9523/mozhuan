@@ -20,8 +20,8 @@ android {
         applicationId = "com.mozhuan"
         minSdk = 33
         targetSdk = 35
-        versionCode = 23
-        versionName = "0.10.5"
+        versionCode = 24
+        versionName = "0.10.6"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

@@ -102,11 +102,11 @@ class ToolRegistry(
                 ),
             )
         }
-        if (settings.memoryWrite) {
+        if (settings.memoryWrite && memoryRepository.enabled.value) {
             add(
                 ToolSpec(
                     name = "save_memory",
-                    description = "把值得长期记住的用户偏好或创作约定写入今天的记忆文件，后续对话会自动携带。注意：记忆不是小说设定库，小说设定、世界观、人物等请用 write_file 写入 book/<书名>/小说资料/。",
+                    description = "把值得长期记住的用户偏好或创作约定写入今天的记忆文件。注意：记忆默认不会自动带入新会话（各会话独立），用户要求参考时再读取；记忆不是小说设定库，小说设定、世界观、人物等请用 write_file 写入 book/<书名>/小说资料/。",
                     parameters = parameters(
                         "content" to stringProperty("要记住的内容，一句话或一小段"),
                     ),

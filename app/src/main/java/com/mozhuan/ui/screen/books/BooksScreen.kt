@@ -1,6 +1,7 @@
 package com.mozhuan.ui.screen.books
 
 import android.graphics.BitmapFactory
+import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -106,6 +107,8 @@ fun BooksScreen(
     var pendingPurgeTrashId by remember { mutableStateOf<String?>(null) }
     var showEmptyTrashConfirm by remember { mutableStateOf(false) }
     var coverDialogForBook by remember { mutableStateOf<String?>(null) }
+    // 待裁剪的封面：bookId to 图片 Uri。选图后进入全屏裁剪屏。
+    var cropTarget by remember { mutableStateOf<Pair<String, Uri>?>(null) }
 
     val openBook = books.firstOrNull { it.id == openBookId }
 
@@ -156,19 +159,12 @@ fun BooksScreen(
         val bookId = coverDialogForBook
         coverDialogForBook = null
         if (uri == null || bookId == null) return@rememberLauncherForActivityResult
-        scope.launch {
-            // 解码、压缩与落盘放到 IO 线程，避免大图在主线程 OOM / 卡死。
-            val result = withContext(Dispatchers.IO) { viewModel.setCoverFromGallery(bookId, uri) }
-            result
-                .onSuccess { Toast.makeText(context, "封面已更新", Toast.LENGTH_SHORT).show() }
-                .onFailure {
-                    Toast.makeText(context, "封面更新失败：${it.message}", Toast.LENGTH_LONG).show()
-                }
-        }
+        // 进入全屏裁剪屏，由用户自行裁剪后再应用（不再要求原图必须是 600×800）。
+        cropTarget = bookId to uri
     }
 
-    // 内部逐级返回。
-    BackHandler(enabled = openFilePath == null && (path.isNotEmpty() || openBookId != null || inTrashView)) {
+    // 内部逐级返回。裁剪屏激活时由它自己处理返回。
+    BackHandler(enabled = cropTarget == null && openFilePath == null && (path.isNotEmpty() || openBookId != null || inTrashView)) {
         when {
             openFilePath != null -> {} // 由编辑器自己处理
             path.isNotEmpty() -> path = path.dropLast(1)
@@ -179,6 +175,23 @@ fun BooksScreen(
 
     val filePath = openFilePath
     when {
+        cropTarget != null -> CoverCropScreen(
+            imageUri = cropTarget!!.second,
+            onConfirm = { bitmap ->
+                val bookId = cropTarget!!.first
+                cropTarget = null
+                scope.launch {
+                    // 落盘放到 IO 线程，避免在主线程压缩大图卡住。
+                    val result = withContext(Dispatchers.IO) { viewModel.setCustomCover(bookId, bitmap) }
+                    result
+                        .onSuccess { Toast.makeText(context, "封面已更新", Toast.LENGTH_SHORT).show() }
+                        .onFailure {
+                            Toast.makeText(context, "封面更新失败：${it.message}", Toast.LENGTH_LONG).show()
+                        }
+                }
+            },
+            onCancel = { cropTarget = null },
+        )
         openBook != null && filePath != null -> BookFileEditor(
             book = openBook,
             relativePath = filePath,
@@ -245,7 +258,15 @@ fun BooksScreen(
                         Toast.makeText(context, "无法打开相册：${it.message}", Toast.LENGTH_SHORT).show()
                     }
             },
-            onPickBuiltIn = { index -> viewModel.setBuiltInCover(bookId, index); coverDialogForBook = null },
+            onPickBuiltIn = { index ->
+                val ok = viewModel.setBuiltInCover(bookId, index)
+                Toast.makeText(
+                    context,
+                    if (ok) "已更换封面" else "更换失败，请重试",
+                    Toast.LENGTH_SHORT,
+                ).show()
+                coverDialogForBook = null
+            },
             onDismiss = { coverDialogForBook = null },
         )
     }

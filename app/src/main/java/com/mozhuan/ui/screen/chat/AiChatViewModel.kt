@@ -577,18 +577,15 @@ class AiChatViewModel(
                 append("\n  path: skills/").append(skill.id).append("/SKILL.md\n")
             }
         }
-        val memory = memoryRepository.promptFragment()
-        if (memory.isNotBlank()) {
-            if (isNotEmpty()) append("\n\n")
-            append(memory)
-        }
+        // 注意：记忆默认不自动注入系统提示词，保证每个会话相互独立、互不影响。
+        // memory/ 下的文件仍可由 AI 按需 read_file 读取（用户明确要求参考记忆时）。
         val toolSettings = settingsRepository.toolSettings.value
         val mounts = settingsRepository.mountedFolders.value
         if (isNotEmpty()) append("\n\n")
         append("# 存储位置\n")
         append("应用只有两类长期存储，不要混淆：\n")
         append("- 内置文件夹（书稿）：book/<书名>/，小说正文与资料都在这里。\n")
-        append("- 记忆：memory/，只保存跨对话的用户偏好与创作约定，不是小说设定库，不要把小说设定写进记忆。\n")
+        append("- 记忆：memory/，保存用户跨对话的笔记。默认不会自动注入新会话（保证各会话独立），用户要求参考记忆时再用 read_file 读取；记忆不是小说设定库，不要把小说设定写进记忆。\n")
         if (toolSettings.writeFiles) {
             append("用户要求把设定、世界观、人物、大纲等写进「内置文件夹」时，用 write_file 写到 book/<书名>/小说资料/ 下。\n")
             append("目录约定：正文写入 book/<书名>/章节内容/（如 book/书名/章节内容/第01章 标题.md）；")

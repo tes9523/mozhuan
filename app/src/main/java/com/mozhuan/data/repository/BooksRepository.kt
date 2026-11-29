@@ -247,17 +247,44 @@ class BooksRepository(
         ".cover/${target.name}"
     }
 
-    fun setBuiltInCover(bookId: String, coverIndex: Int) {
-        if (isMountedBook(bookId)) return
+    fun setBuiltInCover(bookId: String, coverIndex: Int): Boolean {
+        if (isMountedBook(bookId)) return false
         val bookDir = File(root, bookId)
-        if (!bookDir.isDirectory) return
+        if (!bookDir.isDirectory) return false
         runCatching { File(bookDir, ".cover").deleteRecursively() }
         val meta = readMeta(bookDir)
             .put("cover", coverIndex)
             .remove("coverPath")
-        runCatching { File(bookDir, META_FILE).writeText(meta.toString()) }
+        val written = runCatching {
+            File(bookDir, META_FILE).writeText(meta.toString())
+            true
+        }.getOrDefault(false)
+        if (!written) return false
         bookDir.setLastModified(System.currentTimeMillis())
         reload()
+        return true
+    }
+
+    /** 应用用户裁剪好的封面位图（已是 600×800），保存为 JPEG 并更新元数据。 */
+    fun setCustomCover(bookId: String, bitmap: Bitmap): Result<String> = runCatching {
+        if (isMountedBook(bookId)) error("挂载目录中的小说不支持更换封面")
+        val bookDir = File(root, bookId)
+        if (!bookDir.isDirectory) error("作品目录不存在")
+
+        val coverDir = File(bookDir, ".cover").apply { mkdirs() }
+        val target = File(coverDir, "cover_${System.currentTimeMillis()}.jpg")
+        val saved = runCatching {
+            target.outputStream().use { bitmap.compress(Bitmap.CompressFormat.JPEG, 92, it) }
+        }.getOrDefault(false)
+        if (!saved || !target.isFile || target.length() == 0L) error("封面保存失败")
+
+        coverDir.listFiles()?.filter { it.name != target.name }?.forEach { it.delete() }
+        val meta = readMeta(bookDir).put("coverPath", ".cover/${target.name}")
+        File(bookDir, META_FILE).writeText(meta.toString())
+        bookDir.setLastModified(System.currentTimeMillis())
+        runCatching { bitmap.recycle() }
+        reload()
+        ".cover/${target.name}"
     }
 
     fun coverFile(bookId: String): File? {

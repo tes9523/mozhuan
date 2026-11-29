@@ -67,7 +67,11 @@ class BooksViewModel(
     fun setCoverFromGallery(bookId: String, uri: Uri): Result<String> =
         repository.setCoverFromGallery(bookId, uri)
 
-    fun setBuiltInCover(bookId: String, coverIndex: Int) = repository.setBuiltInCover(bookId, coverIndex)
+    fun setCustomCover(bookId: String, bitmap: android.graphics.Bitmap): Result<String> =
+        repository.setCustomCover(bookId, bitmap)
+
+    fun setBuiltInCover(bookId: String, coverIndex: Int): Boolean =
+        repository.setBuiltInCover(bookId, coverIndex)
 
     fun coverFile(bookId: String) = repository.coverFile(bookId)
 

@@ -42,7 +42,8 @@ import java.util.Locale
 
 /**
  * 记忆：GLOBAL.md 长期记忆 + 按天记录。
- * 开启后，全局记忆与最近两天记录会随系统提示词一起发送。
+ * 为保证各会话相互独立，记忆默认不会自动注入对话上下文；
+ * 用户明确要求参考记忆时，AI 会按需读取对应文件。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -130,12 +131,12 @@ fun MemoryScreen(
         ) {
             SettingsGroup(
                 title = "记忆",
-                footer = "记忆文件存放在应用私有目录 memory/ 下。开启后，GLOBAL.md 与最近两天的记录会随系统提示词发送；" +
-                    "也可以让 AI 通过「记忆写入」工具自动记录。",
+                footer = "记忆文件存放在应用私有目录 memory/ 下。为保证各会话内容独立，记忆不会自动注入新对话；" +
+                    "需要时告诉 AI「参考我的记忆」即可读取。也可以让 AI 通过「记忆写入」工具自动记录。",
             ) {
                 NotificationSwitchRow(
                     title = "启用记忆",
-                    subtitle = "把全局记忆与近期记录注入对话上下文",
+                    subtitle = "保留记忆文件并允许 AI 写入与按需读取",
                     checked = enabled,
                     onCheckedChange = viewModel::setEnabled,
                 )
